@@ -1,0 +1,62 @@
+name: Safari test
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  safari:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo safaridriver --enable
+          npm install --no-fund --no-audit selenium-webdriver@4.27.0
+          brew install ffmpeg >/dev/null 2>&1 || true
+          sw_vers; xcodebuild -version
+      - name: Serve the site
+        run: nohup python3 -m http.server 8080 --directory site > server.log 2>&1 &
+      - name: Safari on macOS
+        continue-on-error: true
+        run: node test/safari.js mac out
+      - name: Boot an iPhone simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          ios = sorted((k for k in d if 'iOS' in k), key=lambda k: [int(x) for x in k.split('iOS-')[1].split('-')])
+          for k in reversed(ios):
+              phones = [x for x in d[k] if x['name'].startswith('iPhone')]
+              if phones:
+                  print(phones[0]['udid']); break
+          ")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          open -a Simulator
+          sleep 20
+      - name: Safari on the iPhone simulator
+        continue-on-error: true
+        run: node test/safari.js ios out "$UDID"
+      - name: Check the merged files
+        if: always()
+        run: |
+          for f in out/merged-*.mp4; do
+            echo "== $f"
+            ffprobe -v error -show_entries format=duration:stream=codec_name,profile,duration,nb_frames -of compact "$f" || true
+            ffmpeg -v error -xerror -i "$f" -f null - && echo "decodes cleanly"
+          done
+      - name: The iPhone Photos app accepts the merged video
+        if: always()
+        run: |
+          F=$(ls out/merged-ios.mp4 out/merged-mac.mp4 2>/dev/null | head -1)
+          xcrun simctl addmedia "$UDID" "$F" && echo "PHOTOS_OK $F"
+          xcrun simctl launch "$UDID" com.apple.mobileslideshow || true
+          sleep 10
+          xcrun simctl io "$UDID" screenshot out/ios-photos.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: out

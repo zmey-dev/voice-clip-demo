@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>Voice Clip Demo</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #111318; --card: #1b1e25; --line: #2a2e38; --text: #f3f4f6; --muted: #9aa1ad;
+    --accent: #ff5a5f; --accent-2: #ffd166; --ok: #34d399;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         min-height: 100dvh; padding: env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom)); }
+  main { max-width: 480px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; }
+  .brand { font-weight: 800; letter-spacing: .02em; }
+  .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px; }
+  h1 { font-size: 24px; margin: 6px 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 16px; }
+  .screen { display: none; } .screen.on { display: block; animation: in .25s ease; }
+  @keyframes in { from { opacity: 0; transform: translateY(6px); } }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .tile { position: relative; border-radius: 14px; overflow: hidden; aspect-ratio: 9/16; background: var(--card);
+          border: 2px solid transparent; padding: 0; cursor: pointer; }
+  .tile img, .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile.sel { border-color: var(--accent-2); }
+  .stage { position: relative; border-radius: 18px; overflow: hidden; aspect-ratio: 9/16; background: #000;
+           max-height: 62dvh; margin: 0 auto 14px; }
+  .stage video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .prompt { position: absolute; left: 12px; right: 12px; bottom: 14px; background: rgba(0,0,0,.55); backdrop-filter: blur(6px);
+            border-radius: 12px; padding: 10px 12px; font-weight: 600; text-align: center; }
+  .rec-dot { position: absolute; top: 12px; left: 12px; display: none; align-items: center; gap: 6px; font-weight: 700;
+             background: rgba(0,0,0,.55); border-radius: 99px; padding: 4px 10px; font-size: 14px; }
+  .rec-dot::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: blink 1s infinite; }
+  .recording .rec-dot { display: flex; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 0 0 14px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .1s linear; }
+  button.main, a.main { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; min-height: 52px;
+                border: 0; border-radius: 14px; font: inherit; font-weight: 700; cursor: pointer; text-decoration: none;
+                background: var(--accent); color: #fff; margin-bottom: 10px; }
+  button.alt { background: var(--card); color: var(--text); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .note { font-size: 14px; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 10px 12px; margin: 0 0 12px; }
+  .note.warn { color: #fde68a; border-color: #6b5a1e; }
+  .saves { text-align: center; font-size: 14px; color: var(--muted); margin: 4px 0 12px; }
+  details { margin-top: 18px; font-size: 13px; color: var(--muted); }
+  details pre { white-space: pre-wrap; background: var(--card); border-radius: 10px; padding: 10px; }
+  .link { color: var(--accent-2); background: none; border: 0; font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+  .center { text-align: center; }
+  .spinner { width: 36px; height: 36px; border: 4px solid var(--line); border-top-color: var(--accent-2); border-radius: 50%;
+             animation: spin 1s linear infinite; margin: 30px auto 12px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+  <header><span class="brand">VOICE CLIP</span><span class="pill">Working demo</span></header>
+
+  <div id="inapp" class="note warn" hidden>
+    You opened this inside an app. For the microphone and saving to work, tap the menu and choose
+    <b>Open in Safari</b> or <b>Open in Chrome</b>.
+  </div>
+
+  <!-- 1. pick a clip -->
+  <section class="screen on" id="s-pick">
+    <h1>Pick your character</h1>
+    <p class="sub">Six looping clips. Tap one to preview it.</p>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <!-- 2. choose what to do -->
+  <section class="screen" id="s-choose">
+    <div class="stage"><video id="v-choose" playsinline muted loop autoplay></video></div>
+    <button class="main" id="b-rec">Record your own voice</button>
+    <button class="main alt" id="b-asis">Save as is</button>
+    <div class="saves" id="saves1"></div>
+    <button class="link" data-back="s-pick">← Choose another clip</button>
+  </section>
+
+  <!-- 3. record -->
+  <section class="screen" id="s-record">
+    <div class="stage" id="rec-stage">
+      <video id="v-rec" playsinline muted loop></video>
+      <div class="rec-dot" id="rec-time">0.0s</div>
+      <div class="prompt" id="prompt">Say what your character would say. You have 15 seconds.</div>
+    </div>
+    <div class="bar"><i id="rec-bar"></i></div>
+    <div id="mic-note" class="note warn" hidden></div>
+    <button class="main" id="b-start">● Start recording</button>
+    <button class="main alt" id="b-stop" hidden>■ Stop</button>
+    <button class="link" data-back="s-choose">← Back</button>
+  </section>
+
+  <!-- 4. working -->
+  <section class="screen center" id="s-work">
+    <div class="spinner"></div>
+    <p>Putting your voice on the clip…</p>
+  </section>
+
+  <!-- 5. preview and save -->
+  <section class="screen" id="s-preview">
+    <div class="stage"><video id="v-out" playsinline controls loop></video></div>
+    <button class="main" id="b-save">Save or share</button>
+    <div class="row">
+      <button class="main alt" id="b-again">Record again</button>
+      <button class="main alt" data-back="s-pick">New clip</button>
+    </div>
+    <div class="saves" id="saves2"></div>
+    <div id="save-note" class="note" hidden></div>
+  </section>
+
+  <!-- 6. done -->
+  <section class="screen center" id="s-done">
+    <h1 id="done-title">Saved!</h1>
+    <p class="sub" id="done-sub">Check your camera roll, or share it with your friends.</p>
+    <a class="main" href="#" id="signup">Join the launch list</a>
+    <button class="link" data-back="s-pick">Make another one</button>
+  </section>
+
+  <details>
+    <summary>Tech details</summary>
+    <pre id="log"></pre>
+    <button class="link" id="b-reset">Reset the demo save counter</button>
+  </details>
+</main>
+
+<script src="vendor/mp4box.all.min.js"></script>
+<script src="vendor/mp4-muxer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

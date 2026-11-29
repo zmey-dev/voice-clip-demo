@@ -1,0 +1,68 @@
+// Runs the whole flow in real Safari (macOS, or iOS Simulator with
+// "ios <udid>"), recording the test tone, and saves the merged video and
+// screenshots in the output folder.
+const fs = require('fs');
+const path = require('path');
+const { Builder, By, until } = require('selenium-webdriver');
+
+const [target, outDir, udid] = process.argv.slice(2);
+const URL = 'http://localhost:8080/?testtone';
+fs.mkdirSync(outDir, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const caps = { browserName: 'safari' };
+  if (target === 'ios') {
+    Object.assign(caps, { platformName: 'iOS', 'safari:useSimulator': true });
+    if (udid) caps['safari:deviceUDID'] = udid;
+  }
+  const driver = await new Builder().withCapabilities(caps).build();
+  const shot = async (name) => fs.writeFileSync(path.join(outDir, `${target}-${name}.png`), await driver.takeScreenshot(), 'base64');
+  const logText = () => driver.executeScript("return document.getElementById('log').textContent");
+  try {
+    await driver.get(URL);
+    console.log('UA', await driver.executeScript('return navigator.userAgent'));
+    await sleep(1500);
+    await shot('1-pick');
+    await driver.findElement(By.css('.tile:nth-child(2)')).click();
+    await driver.wait(until.elementLocated(By.css('#s-choose.on')), 10000);
+    await sleep(1000);
+    await shot('2-choose');
+    await driver.findElement(By.id('b-rec')).click();
+    await driver.wait(until.elementLocated(By.css('#s-record.on')), 10000);
+    await driver.findElement(By.id('b-start')).click();
+    await sleep(3000);
+    await shot('3-record');
+    console.log('during recording:', (await logText()).replace(/\n/g, ' | '));
+    await sleep(3500);
+    await driver.findElement(By.id('b-stop')).click();
+    await driver.wait(until.elementLocated(By.css('#s-preview.on')), 30000);
+    await sleep(1500);
+    await shot('4-preview');
+    console.log('log:', (await logText()).replace(/\n/g, ' | '));
+    const b64 = await driver.executeAsyncScript(`
+      const done = arguments[arguments.length - 1];
+      window.__lastResult.arrayBuffer().then((ab) => {
+        const buf = new Uint8Array(ab); let s = '';
+        for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+        done(btoa(s));
+      });`);
+    fs.writeFileSync(path.join(outDir, `merged-${target}.mp4`), Buffer.from(b64, 'base64'));
+    const play = await driver.executeAsyncScript(`
+      const done = arguments[arguments.length - 1];
+      const v = document.getElementById('v-out');
+      v.muted = true; v.currentTime = 0;
+      v.play().then(() => setTimeout(() => done({ t: v.currentTime, d: v.duration, w: v.videoWidth, err: v.error && v.error.code }), 1500),
+        (e) => done({ err: String(e), d: v.duration, ready: v.readyState }));`);
+    console.log('plays in Safari:', JSON.stringify(play));
+    await shot('5-playing');
+    if (!(play.t > 0.5) || !(play.d > 3)) throw new Error('merged video did not play');
+    console.log('RESULT OK', target);
+  } catch (e) {
+    console.log('RESULT FAIL', target, e.message);
+    try { console.log('log:', await logText()); await shot('fail'); } catch {}
+    process.exitCode = 1;
+  } finally {
+    await driver.quit();
+  }
+})();
