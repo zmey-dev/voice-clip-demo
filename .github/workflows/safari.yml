@@ -41,7 +41,7 @@ jobs:
       - name: idb for real taps in the simulator
         continue-on-error: true
         run: |
-          brew tap facebook/fb >/dev/null && brew install idb-companion >/dev/null
+          brew tap facebook/fb >/dev/null && brew trust facebook/fb && brew install idb-companion >/dev/null
           python3 -m pip install --user --break-system-packages fb-idb >/dev/null 2>&1 || pipx install fb-idb
           echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

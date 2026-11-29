@@ -177,6 +177,14 @@ async function finishRecording() {
   state.toneCtx = null;
   const voice = new Blob(state.chunks, { type });
   window.__lastVoice = voice;
+  if (voice.size === 0) {
+    log('empty recording');
+    $('mic-note').hidden = false;
+    $('mic-note').textContent = 'No sound was recorded. Please check that the microphone is allowed and try again.';
+    $('b-start').hidden = false;
+    $('b-stop').hidden = true;
+    return;
+  }
   log(`voice file ${voice.size} bytes in ${state.chunks.length} parts (${type})`);
   show('s-work');
   try {
