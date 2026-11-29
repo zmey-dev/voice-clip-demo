@@ -16,4 +16,4 @@ A mobile web page where you pick a looping character clip, keep it as it is or r
 
 `.github/workflows/safari.yml` runs the whole flow in real Safari on macOS (same WebKit recording as iPhone), checks that the merged file decodes cleanly, and adds it to the iPhone Simulator's Photos library. It was also run in Chrome on Android and on desktop.
 
-The sample clips are placeholders made for this demo.
+The six characters and their music are placeholders made for this demo (rendered from SVG). The real build uses your clips.

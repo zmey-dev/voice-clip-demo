@@ -4,12 +4,14 @@
 // build checks it on the server (Upstash Redis) before each save.
 'use strict';
 
-const CLIPS = 6;
+const CHARACTERS = ['Sunny', 'Moss', 'Berry', 'Sky', 'Coal', 'Lime'];
 const MAX_SECONDS = 15;
 const SAVE_LIMIT = 2;
+const COUNTDOWN = 3;
 const $ = (id) => document.getElementById(id);
 const TEST_TONE = new URLSearchParams(location.search).has('testtone');
-const state = { clip: 1, recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, result: null };
+const state = { clip: 1, recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, result: null, meter: null };
+const buzz = (ms) => { try { navigator.vibrate?.(ms); } catch {} };
 
 // ---------- small helpers ----------
 const logLines = [];
@@ -20,6 +22,9 @@ function log(...parts) {
 function show(id) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === id));
   if (id !== 's-record') stopMic();
+  const pickVideos = document.querySelectorAll('.tile video');
+  pickVideos.forEach((v) => (id === 's-pick' ? v.play().catch(() => {}) : v.pause()));
+  if (id !== 's-choose') { $('v-choose').muted = true; paintSound(); }
   window.scrollTo(0, 0);
 }
 function savesLeft() {
@@ -31,13 +36,15 @@ function useSave(delta) {
 }
 function paintSaves() {
   const n = savesLeft();
-  const text = n > 0 ? `${n} of ${SAVE_LIMIT} saves left` : 'You have used both saves. You can still watch your clips.';
-  $('saves1').textContent = text;
-  $('saves2').textContent = text;
+  const dots = Array.from({ length: SAVE_LIMIT }, (_, i) => `<i class="${i < n ? '' : 'used'}"></i>`).join('');
+  const html = n > 0 ? `${dots}&nbsp;${n} of ${SAVE_LIMIT} saves left` : `${dots}&nbsp;Both saves used. You can still watch your clips.`;
+  $('saves1').innerHTML = html;
+  $('saves2').innerHTML = html;
   $('b-asis').disabled = n === 0;
   $('b-save').disabled = n === 0;
 }
 const clipUrl = (n, silent) => `clips/clip${n}${silent ? '-silent' : ''}.mp4`;
+const nameOf = (n) => CHARACTERS[n - 1];
 
 window.addEventListener('error', (e) => log('page error:', e.message));
 window.addEventListener('unhandledrejection', (e) => log('page error:', e.reason && (e.reason.message || e.reason)));
@@ -46,32 +53,46 @@ document.addEventListener('pointerdown', (e) => TEST_TONE && log('pointerdown on
 // ---------- in-app browsers (Instagram, TikTok, Facebook...) ----------
 if (/Instagram|FBAN|FBAV|TikTok|musical_ly|Bytedance|Line\/|Snapchat/i.test(navigator.userAgent)) $('inapp').hidden = false;
 
-// ---------- 1. picker ----------
-for (let n = 1; n <= CLIPS; n++) {
+// ---------- 1. picker: six live, looping previews ----------
+CHARACTERS.forEach((name, i) => {
+  const n = i + 1;
   const b = document.createElement('button');
   b.className = 'tile';
-  b.setAttribute('aria-label', `Character ${n}`);
-  // Poster first, so the grid is never six empty boxes on a slow network.
-  b.innerHTML = `<img src="clips/clip${n}.jpg" alt="">`;
+  b.style.animationDelay = `${i * 60}ms`;
+  b.setAttribute('aria-label', `Character ${n}, ${name}`);
+  // The poster shows at once, so the grid is never empty on a slow network;
+  // the silent loop takes over as soon as it can play.
+  b.innerHTML = `<video muted loop playsinline autoplay preload="metadata" poster="clips/clip${n}.jpg" src="${clipUrl(n, true)}"></video><span>${name}</span>`;
   b.onclick = () => pick(n);
   $('grid').appendChild(b);
-}
+});
 function pick(n) {
   state.clip = n;
-  document.querySelectorAll('.tile').forEach((t, i) => t.classList.toggle('sel', i + 1 === n));
+  buzz(10);
   const v = $('v-choose');
   v.poster = `clips/clip${n}.jpg`;
-  v.src = clipUrl(n, true);
+  v.muted = true;
+  v.src = clipUrl(n, false);
   v.play().catch(() => {});
+  $('b-rec').textContent = `🎙️ Give ${nameOf(n)} your voice`;
   paintSaves();
   show('s-choose');
 }
+function paintSound() {
+  $('b-sound').textContent = $('v-choose').muted ? '🔈 Hear it' : '🔊 Sound on';
+}
+$('b-sound').onclick = () => {
+  const v = $('v-choose');
+  v.muted = !v.muted;
+  v.play().catch(() => {});
+  paintSound();
+};
 document.querySelectorAll('[data-back]').forEach((b) => (b.onclick = () => show(b.dataset.back)));
 
 // ---------- 2a. save as is ----------
 $('b-asis').onclick = async () => {
   const blob = await (await fetch(clipUrl(state.clip, false))).blob();
-  state.result = { blob, name: `character-${state.clip}.mp4` };
+  state.result = { blob, name: `${nameOf(state.clip).toLowerCase()}-drop01.mp4` };
   await save();
 };
 
@@ -80,10 +101,15 @@ $('b-rec').onclick = () => {
   const v = $('v-rec');
   v.poster = `clips/clip${state.clip}.jpg`;
   v.src = clipUrl(state.clip, true);
-  $('rec-bar').style.width = '0';
+  v.currentTime = 0;
+  $('prompt').textContent = `Say something as ${nameOf(state.clip)}. You have 15 seconds.`;
   $('mic-note').hidden = true;
   $('b-start').hidden = false;
   $('b-stop').hidden = true;
+  $('rec-time').textContent = '0.0';
+  $('ring').style.strokeDashoffset = '251.3';
+  $('rec-label').textContent = 'Tap the red button to start';
+  drawWave(null);
   show('s-record');
 };
 $('b-again').onclick = () => $('b-rec').onclick();
@@ -101,13 +127,17 @@ async function voiceStream() {
   // waiting, so don't hang on it.
   await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
   const osc = ctx.createOscillator();
+  const lfo = ctx.createOscillator();
+  const lfoGain = ctx.createGain();
   const gain = ctx.createGain();
   const dest = ctx.createMediaStreamDestination();
-  osc.frequency.value = 330;
+  osc.frequency.value = 220;
+  lfo.frequency.value = 3;          // wobbles like speech, so the meter moves
+  lfoGain.gain.value = 0.25;
   gain.gain.value = 0.3;
+  lfo.connect(lfoGain).connect(gain.gain);
   osc.connect(gain).connect(dest);
-  osc.start();
-  dest.stream.getTracks()[0].addEventListener('ended', () => ctx.close());
+  osc.start(); lfo.start();
   state.toneCtx = ctx;
   return dest.stream;
 }
@@ -118,17 +148,83 @@ function pickMime() {
   return types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
 }
 
+// Live level bars from the microphone.
+function startMeter(stream) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume().catch(() => {});
+    const an = ctx.createAnalyser();
+    an.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const data = new Uint8Array(an.fftSize);
+    const loop = () => {
+      if (!state.meter) return;
+      an.getByteTimeDomainData(data);
+      let peak = 0;
+      for (const x of data) peak = Math.max(peak, Math.abs(x - 128) / 128);
+      state.levels.push(Math.min(1, peak * 2.2));
+      state.levels.shift();
+      drawWave(state.levels);
+      requestAnimationFrame(loop);
+    };
+    state.meter = ctx;
+    state.levels = new Array(28).fill(0);
+    loop();
+  } catch (e) { log('meter', e.message); }
+}
+function stopMeter() {
+  state.meter?.close().catch(() => {});
+  state.meter = null;
+}
+function drawWave(levels) {
+  const c = $('wave'), g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const n = 28, w = c.width / n;
+  for (let i = 0; i < n; i++) {
+    const lv = levels ? levels[i] : 0.04;
+    const h = Math.max(6, lv * c.height);
+    const grad = g.createLinearGradient(0, 0, 0, c.height);
+    grad.addColorStop(0, '#ffd166'); grad.addColorStop(1, '#ff4d6d');
+    g.fillStyle = levels ? grad : '#2a2d38';
+    const x = i * w + w * 0.2, y = (c.height - h) / 2;
+    g.beginPath();
+    g.roundRect ? g.roundRect(x, y, w * 0.6, h, w * 0.3) : g.rect(x, y, w * 0.6, h);
+    g.fill();
+  }
+}
+
 $('b-start').onclick = async () => {
+  if (state.counting) return;
   try {
     state.stream = await voiceStream();
   } catch (e) {
     $('mic-note').hidden = false;
     $('mic-note').innerHTML = e.name === 'NotAllowedError'
-      ? 'The microphone is blocked. On iPhone go to <b>Settings › Safari › Microphone</b>, or tap <b>aA</b> in the address bar › Website Settings › Microphone › Allow. You can still use <b>Save as is</b>.'
-      : `The microphone could not start (${e.name}). You can still use <b>Save as is</b>.`;
+      ? 'The microphone is blocked. On iPhone go to <b>Settings › Safari › Microphone</b>, or tap <b>aA</b> in the address bar › Website Settings › Microphone › Allow. You can still use <b>Save the original</b>.'
+      : `The microphone could not start (${e.name}). You can still use <b>Save the original</b>.`;
     log('mic error', e.name, e.message);
     return;
   }
+  startMeter(state.stream);
+  // 3, 2, 1 while the clip plays, so people know when to speak.
+  state.counting = true;
+  $('rec-label').textContent = 'Get ready…';
+  const v = $('v-rec');
+  v.currentTime = 0;
+  v.play().catch(() => {});
+  for (let i = COUNTDOWN; i > 0; i--) {
+    $('count').hidden = false;
+    $('count').innerHTML = `<b>${i}</b>`;
+    buzz(15);
+    await new Promise((r) => setTimeout(r, 1000));
+    if (!state.stream) { state.counting = false; $('count').hidden = true; return; } // left the screen
+  }
+  $('count').hidden = true;
+  state.counting = false;
+  beginRecording();
+};
+
+function beginRecording() {
   const mimeType = pickMime();
   state.recorder = new MediaRecorder(state.stream, mimeType ? { mimeType, audioBitsPerSecond: 128000 } : undefined);
   state.chunks = [];
@@ -139,17 +235,19 @@ $('b-start').onclick = async () => {
   v.play().catch(() => {});
   state.recorder.start(250);
   state.startedAt = performance.now();
+  buzz(40);
   $('rec-stage').classList.add('recording');
   $('b-start').hidden = true;
   $('b-stop').hidden = false;
+  $('rec-label').textContent = 'Recording… tap to stop';
   state.timer = setInterval(() => {
     const s = (performance.now() - state.startedAt) / 1000;
-    $('rec-time').textContent = `${Math.min(s, MAX_SECONDS).toFixed(1)}s`;
-    $('rec-bar').style.width = `${Math.min(100, (s / MAX_SECONDS) * 100)}%`;
+    $('rec-time').textContent = Math.min(s, MAX_SECONDS).toFixed(1);
+    $('ring').style.strokeDashoffset = String(251.3 * (1 - Math.min(1, s / MAX_SECONDS)));
     if (s >= MAX_SECONDS) stopRecording(); // stops on its own at 15 s
   }, 100);
   log('recording as', state.recorder.mimeType || '(browser default)');
-};
+}
 $('b-stop').onclick = () => stopRecording();
 
 function stopRecording() {
@@ -157,6 +255,7 @@ function stopRecording() {
   $('rec-stage').classList.remove('recording');
   if (state.recorder && state.recorder.state !== 'inactive') state.recorder.stop();
   $('v-rec').pause();
+  stopMeter();
 }
 function stopMic() {
   if (state.recorder && state.recorder.state !== 'inactive') {
@@ -165,15 +264,19 @@ function stopMic() {
   }
   clearInterval(state.timer);
   $('rec-stage').classList.remove('recording');
+  $('count').hidden = true;
+  stopMeter();
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
+  state.toneCtx?.close().catch(() => {});
+  state.toneCtx = null;
 }
 
 async function finishRecording() {
   const type = state.recorder.mimeType || state.chunks[0]?.type || '';
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
-  state.toneCtx?.close();
+  state.toneCtx?.close().catch(() => {});
   state.toneCtx = null;
   const voice = new Blob(state.chunks, { type });
   window.__lastVoice = voice;
@@ -186,18 +289,21 @@ async function finishRecording() {
     return;
   }
   log(`voice file ${voice.size} bytes in ${state.chunks.length} parts (${type})`);
+  $('work-img').src = `clips/clip${state.clip}.jpg`;
   show('s-work');
   try {
     const t0 = performance.now();
     const video = await (await fetch(clipUrl(state.clip, true))).arrayBuffer();
     const blob = await mergeVoice(video, await voice.arrayBuffer(), type);
     log(`merged in ${Math.round(performance.now() - t0)} ms, ${(blob.size / 1024).toFixed(0)} KB`);
-    state.result = { blob, name: `my-character-${state.clip}.mp4` };
+    state.result = { blob, name: `${nameOf(state.clip).toLowerCase()}-my-voice.mp4` };
     const out = $('v-out');
     if (out.src) URL.revokeObjectURL(out.src);
     out.src = URL.createObjectURL(blob);
     $('save-note').hidden = true;
     paintSaves();
+    // Keep the little "working" moment visible, it feels less abrupt.
+    await new Promise((r) => setTimeout(r, Math.max(0, 700 - (performance.now() - t0))));
     show('s-preview');
     out.play().catch(() => {});
     window.__lastResult = blob;
@@ -208,6 +314,28 @@ async function finishRecording() {
     alert('Sorry, the clip could not be made on this phone. Please try again.');
     show('s-choose');
   }
+}
+
+// ---------- confetti on the last screen ----------
+function confetti() {
+  const c = $('confetti'), g = c.getContext('2d');
+  c.hidden = false;
+  c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
+  const colors = ['#ff4d6d', '#ffd166', '#3ddc97', '#4facfe', '#c471f5', '#ffffff'];
+  const bits = Array.from({ length: 140 }, () => ({
+    x: c.width / 2, y: c.height * 0.35, vx: (Math.random() - 0.5) * 22 * devicePixelRatio,
+    vy: (-Math.random() * 18 - 6) * devicePixelRatio, r: (4 + Math.random() * 6) * devicePixelRatio,
+    a: Math.random() * 6, va: (Math.random() - 0.5) * 0.3, col: colors[(Math.random() * colors.length) | 0],
+  }));
+  const start = performance.now();
+  (function frame(now) {
+    g.clearRect(0, 0, c.width, c.height);
+    for (const b of bits) {
+      b.vy += 0.5 * devicePixelRatio; b.x += b.vx; b.y += b.vy; b.vx *= 0.99; b.a += b.va;
+      g.save(); g.translate(b.x, b.y); g.rotate(b.a); g.fillStyle = b.col; g.fillRect(-b.r, -b.r / 2, b.r * 2, b.r); g.restore();
+    }
+    if (now - start < 2600) requestAnimationFrame(frame); else c.hidden = true;
+  })(start);
 }
 
 // ---------- merging, no video re-encode ----------
@@ -368,6 +496,8 @@ function done(shared) {
     ? 'Check your camera roll, or see it in the app you shared it to.'
     : 'Your video was downloaded to this device.';
   show('s-done');
+  buzz([30, 40, 30]);
+  confetti();
 }
 
 $('b-reset').onclick = () => { try { localStorage.removeItem('saves'); } catch {} paintSaves(); log('save counter reset'); };
