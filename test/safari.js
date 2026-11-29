@@ -83,6 +83,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   } catch (e) {
     console.log('RESULT FAIL', target, e.message);
     try { console.log('log:', await logText()); await shot('fail'); } catch {}
+    try {
+      const v = await driver.executeAsyncScript(`
+        const done = arguments[arguments.length - 1];
+        if (!window.__lastVoice) return done('');
+        window.__lastVoice.arrayBuffer().then((ab) => {
+          const buf = new Uint8Array(ab); let s = '';
+          for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
+          done(btoa(s));
+        });`);
+      if (v) fs.writeFileSync(path.join(outDir, `voice-${target}.mp4`), Buffer.from(v, 'base64'));
+    } catch (e2) { console.log('could not save the voice file', e2.message); }
     process.exitCode = 1;
   } finally {
     await driver.quit();

@@ -176,6 +176,8 @@ async function finishRecording() {
   state.toneCtx?.close();
   state.toneCtx = null;
   const voice = new Blob(state.chunks, { type });
+  window.__lastVoice = voice;
+  log(`voice file ${voice.size} bytes in ${state.chunks.length} parts (${type})`);
   show('s-work');
   try {
     const t0 = performance.now();
@@ -194,7 +196,7 @@ async function finishRecording() {
     const file = new File([blob], 'test.mp4', { type: 'video/mp4' });
     log('can share this file:', !!(navigator.canShare && navigator.canShare({ files: [file] })));
   } catch (e) {
-    log('merge failed', e && (e.stack || e));
+    log('merge failed:', e && e.message, e && e.stack);
     alert('Sorry, the clip could not be made on this phone. Please try again.');
     show('s-choose');
   }
