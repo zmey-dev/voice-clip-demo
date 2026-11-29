@@ -27,21 +27,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   }
   const shot = async (name) => fs.writeFileSync(path.join(outDir, `${target}-${name}.png`), await driver.takeScreenshot(), 'base64');
+  const logText = () => driver.executeScript("return document.getElementById('log').textContent");
   // iOS Safari needs a real touch; a WebDriver click is not always taken as one.
   const tap = async (css, expect) => {
     const el = await driver.findElement(By.css(css));
     const tries = target === 'ios'
       ? [async () => driver.actions({ async: true }).move({ origin: el }).press().release().perform(),
-         async () => el.click()]
+         async () => el.click(),
+         async () => { console.log('  falling back to a script click (no user gesture)'); await driver.executeScript('arguments[0].click()', el); }]
       : [async () => el.click()];
     for (const t of tries) {
       try { await t(); } catch (e) { console.log('  tap error', css, e.name); continue; }
       if (!expect) return;
-      try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css); }
+      try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css, '| log:', (await logText()).split('
+').slice(1).join(' | ')); }
     }
     throw new Error(`tap on ${css} did not lead to ${expect}`);
   };
-  const logText = () => driver.executeScript("return document.getElementById('log').textContent");
   try {
     await driver.get(URL);
     console.log('UA', await driver.executeScript('return navigator.userAgent'));

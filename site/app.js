@@ -8,6 +8,7 @@ const CLIPS = 6;
 const MAX_SECONDS = 15;
 const SAVE_LIMIT = 2;
 const $ = (id) => document.getElementById(id);
+const TEST_TONE = new URLSearchParams(location.search).has('testtone');
 const state = { clip: 1, recorder: null, stream: null, chunks: [], timer: null, startedAt: 0, result: null };
 
 // ---------- small helpers ----------
@@ -37,6 +38,10 @@ function paintSaves() {
   $('b-save').disabled = n === 0;
 }
 const clipUrl = (n, silent) => `clips/clip${n}${silent ? '-silent' : ''}.mp4`;
+
+window.addEventListener('error', (e) => log('page error:', e.message));
+window.addEventListener('unhandledrejection', (e) => log('page error:', e.reason && (e.reason.message || e.reason)));
+document.addEventListener('pointerdown', (e) => TEST_TONE && log('pointerdown on', e.target.className || e.target.id || e.target.tagName), true);
 
 // ---------- in-app browsers (Instagram, TikTok, Facebook...) ----------
 if (/Instagram|FBAN|FBAV|TikTok|musical_ly|Bytedance|Line\/|Snapchat/i.test(navigator.userAgent)) $('inapp').hidden = false;
@@ -85,7 +90,6 @@ $('b-again').onclick = () => $('b-rec').onclick();
 
 // "?testtone" records a generated tone instead of the microphone, so the
 // whole flow can be tested on machines without a mic (simulators, CI).
-const TEST_TONE = new URLSearchParams(location.search).has('testtone');
 async function voiceStream() {
   if (!TEST_TONE) {
     return navigator.mediaDevices.getUserMedia({
