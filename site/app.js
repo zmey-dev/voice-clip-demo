@@ -97,7 +97,9 @@ async function voiceStream() {
     });
   }
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  await ctx.resume();
+  // Without a real finger tap (automated tests) iOS keeps the context
+  // waiting, so don't hang on it.
+  await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 1000))]);
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   const dest = ctx.createMediaStreamDestination();
