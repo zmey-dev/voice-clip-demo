@@ -50,8 +50,9 @@ jobs:
       - name: The iPhone Photos app accepts the merged video
         if: always()
         run: |
-          F=$(ls out/merged-ios.mp4 out/merged-mac.mp4 2>/dev/null | head -1)
-          xcrun simctl addmedia "$UDID" "$F" && echo "PHOTOS_OK $F"
+          for F in out/merged-ios.mp4 out/merged-mac.mp4; do
+            [ -f "$F" ] && xcrun simctl addmedia "$UDID" "$F" && echo "PHOTOS_OK $F"
+          done
           xcrun simctl launch "$UDID" com.apple.mobileslideshow || true
           sleep 10
           xcrun simctl io "$UDID" screenshot out/ios-photos.png || true

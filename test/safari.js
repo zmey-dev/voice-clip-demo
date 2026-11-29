@@ -18,24 +18,36 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
   const driver = await new Builder().withCapabilities(caps).build();
   const shot = async (name) => fs.writeFileSync(path.join(outDir, `${target}-${name}.png`), await driver.takeScreenshot(), 'base64');
+  // iOS Safari needs a real touch; a WebDriver click is not always taken as one.
+  const tap = async (css, expect) => {
+    const el = await driver.findElement(By.css(css));
+    const tries = target === 'ios'
+      ? [async () => driver.actions({ async: true }).move({ origin: el }).press().release().perform(),
+         async () => el.click()]
+      : [async () => el.click()];
+    for (const t of tries) {
+      try { await t(); } catch (e) { console.log('  tap error', css, e.name); continue; }
+      if (!expect) return;
+      try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css); }
+    }
+    throw new Error(`tap on ${css} did not lead to ${expect}`);
+  };
   const logText = () => driver.executeScript("return document.getElementById('log').textContent");
   try {
     await driver.get(URL);
     console.log('UA', await driver.executeScript('return navigator.userAgent'));
     await sleep(1500);
     await shot('1-pick');
-    await driver.findElement(By.css('.tile:nth-child(2)')).click();
-    await driver.wait(until.elementLocated(By.css('#s-choose.on')), 10000);
+    await tap('.tile:nth-child(2)', '#s-choose.on');
     await sleep(1000);
     await shot('2-choose');
-    await driver.findElement(By.id('b-rec')).click();
-    await driver.wait(until.elementLocated(By.css('#s-record.on')), 10000);
-    await driver.findElement(By.id('b-start')).click();
+    await tap('#b-rec', '#s-record.on');
+    await tap('#b-start', '#rec-stage.recording');
     await sleep(3000);
     await shot('3-record');
     console.log('during recording:', (await logText()).replace(/\n/g, ' | '));
     await sleep(3500);
-    await driver.findElement(By.id('b-stop')).click();
+    await tap('#b-stop');
     await driver.wait(until.elementLocated(By.css('#s-preview.on')), 30000);
     await sleep(1500);
     await shot('4-preview');
