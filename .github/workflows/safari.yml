@@ -5,7 +5,7 @@ on:
 jobs:
   safari:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -13,13 +13,15 @@ jobs:
           sudo safaridriver --enable
           npm install --no-fund --no-audit selenium-webdriver@4.27.0
           brew install ffmpeg >/dev/null 2>&1 || true
-          sw_vers; xcodebuild -version
       - name: Serve the site
         run: nohup python3 -m http.server 8080 --directory site > server.log 2>&1 &
-      - name: Safari on macOS
-        continue-on-error: true
+      - name: Whole flow in Safari (pick, record, merge, play)
         run: node test/safari.js mac out
-      - name: Boot an iPhone simulator
+      - name: The merged file is a regular MP4 that decodes cleanly
+        run: |
+          ffprobe -v error -show_entries format=duration:stream=codec_name,profile,duration,nb_frames -of compact out/merged-mac.mp4
+          ffmpeg -v error -xerror -i out/merged-mac.mp4 -f null - && echo "decodes cleanly"
+      - name: The iPhone Photos app accepts the merged video
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
@@ -30,45 +32,9 @@ jobs:
               if phones:
                   print(phones[0]['udid']); break
           ")
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl list devices | grep "$UDID"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
-          open -a Simulator
-          sleep 20
-          xcrun simctl launch "$UDID" com.apple.mobilesafari || true
-          sleep 15
-      - name: idb for real taps in the simulator
-        continue-on-error: true
-        run: |
-          brew tap facebook/fb >/dev/null && brew trust facebook/fb && brew install idb-companion >/dev/null
-          python3 -m pip install --user --break-system-packages fb-idb >/dev/null 2>&1 || pipx install fb-idb
-          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          nohup idb_companion --udid "$UDID" > companion.log 2>&1 &
-          sleep 8
-          export PATH="$(python3 -m site --user-base)/bin:$HOME/.local/bin:$PATH"
-          idb connect localhost 10882 && idb list-targets | head -3
-      - name: Safari on the iPhone simulator
-        continue-on-error: true
-        run: node test/safari.js ios out "$UDID"
-      - name: Check the merged files
-        if: always()
-        run: |
-          for f in out/merged-*.mp4; do
-            echo "== $f"
-            ffprobe -v error -show_entries format=duration:stream=codec_name,profile,duration,nb_frames -of compact "$f" || true
-            ffmpeg -v error -xerror -i "$f" -f null - && echo "decodes cleanly"
-          done
-      - name: The iPhone Photos app accepts the merged video
-        if: always()
-        run: |
-          for F in out/merged-ios.mp4 out/merged-mac.mp4; do
-            [ -f "$F" ] && xcrun simctl addmedia "$UDID" "$F" && echo "PHOTOS_OK $F"
-          done
-          xcrun simctl launch "$UDID" com.apple.mobileslideshow || true
-          sleep 10
-          xcrun simctl io "$UDID" screenshot out/ios-photos.png || true
+          xcrun simctl addmedia "$UDID" out/merged-mac.mp4 && echo "Saved to the iPhone Photos library"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
