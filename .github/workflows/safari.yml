@@ -36,6 +36,8 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           open -a Simulator
           sleep 20
+          xcrun simctl launch "$UDID" com.apple.mobilesafari || true
+          sleep 15
       - name: Safari on the iPhone simulator
         continue-on-error: true
         run: node test/safari.js ios out "$UDID"

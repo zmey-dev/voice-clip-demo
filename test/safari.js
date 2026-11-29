@@ -16,7 +16,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     Object.assign(caps, { platformName: 'iOS', 'safari:useSimulator': true });
     if (udid) caps['safari:deviceUDID'] = udid;
   }
-  const driver = await new Builder().withCapabilities(caps).build();
+  let driver;
+  for (let attempt = 1; !driver; attempt++) {
+    try {
+      driver = await new Builder().withCapabilities(caps).build();
+    } catch (e) {
+      console.log(`  session attempt ${attempt} failed: ${e.message.split('.')[0]}`);
+      if (attempt === 3) throw e;
+      await sleep(15000);
+    }
+  }
   const shot = async (name) => fs.writeFileSync(path.join(outDir, `${target}-${name}.png`), await driver.takeScreenshot(), 'base64');
   // iOS Safari needs a real touch; a WebDriver click is not always taken as one.
   const tap = async (css, expect) => {
