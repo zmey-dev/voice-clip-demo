@@ -38,6 +38,17 @@ jobs:
           sleep 20
           xcrun simctl launch "$UDID" com.apple.mobilesafari || true
           sleep 15
+      - name: idb for real taps in the simulator
+        continue-on-error: true
+        run: |
+          brew tap facebook/fb >/dev/null && brew install idb-companion >/dev/null
+          python3 -m pip install --user --break-system-packages fb-idb >/dev/null 2>&1 || pipx install fb-idb
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          nohup idb_companion --udid "$UDID" > companion.log 2>&1 &
+          sleep 8
+          export PATH="$(python3 -m site --user-base)/bin:$HOME/.local/bin:$PATH"
+          idb connect localhost 10882 && idb list-targets | head -3
       - name: Safari on the iPhone simulator
         continue-on-error: true
         run: node test/safari.js ios out "$UDID"

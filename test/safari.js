@@ -3,7 +3,22 @@
 // screenshots in the output folder.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { Builder, By, until } = require('selenium-webdriver');
+
+// A real finger tap in the iOS Simulator through idb, found by the
+// element's accessibility label (what VoiceOver reads).
+function idbTap(label) {
+  const raw = execFileSync('idb', ['ui', 'describe-all', '--json']).toString();
+  let items = [];
+  try { items = JSON.parse(raw); } catch { items = raw.split(String.fromCharCode(10)).filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)].flat(); } catch { return []; } }); }
+  const hit = items.find((e) => (e.AXLabel || '').includes(label));
+  if (!hit) throw new Error(`no element labelled "${label}" (saw: ${items.map((e) => e.AXLabel).filter(Boolean).slice(0, 25).join(', ')})`);
+  const f = hit.frame;
+  const x = Math.round(f.x + f.width / 2), y = Math.round(f.y + f.height / 2);
+  execFileSync('idb', ['ui', 'tap', String(x), String(y)]);
+  console.log(`  idb tap "${label}" at ${x},${y}`);
+}
 
 const [target, outDir, udid] = process.argv.slice(2);
 const URL = 'http://localhost:8080/?testtone';
@@ -29,15 +44,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const shot = async (name) => fs.writeFileSync(path.join(outDir, `${target}-${name}.png`), await driver.takeScreenshot(), 'base64');
   const logText = () => driver.executeScript("return document.getElementById('log').textContent");
   // iOS Safari needs a real touch; a WebDriver click is not always taken as one.
-  const tap = async (css, expect) => {
+  const tap = async (css, expect, label) => {
     const el = await driver.findElement(By.css(css));
     const tries = target === 'ios'
-      ? [async () => driver.actions({ async: true }).move({ origin: el }).press().release().perform(),
+      ? [async () => idbTap(label),
+         async () => driver.actions({ async: true }).move({ origin: el }).press().release().perform(),
          async () => el.click(),
          async () => { console.log('  falling back to a script click (no user gesture)'); await driver.executeScript('arguments[0].click()', el); }]
       : [async () => el.click()];
     for (const t of tries) {
-      try { await t(); } catch (e) { console.log('  tap error', css, e.name); continue; }
+      try { await t(); } catch (e) { console.log('  tap error', css, e.name, e.message.slice(0, 600)); continue; }
       if (!expect) return;
       try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css, '| log:', (await logText()).split(String.fromCharCode(10)).slice(1).join(' | ')); }
     }
@@ -48,16 +64,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('UA', await driver.executeScript('return navigator.userAgent'));
     await sleep(1500);
     await shot('1-pick');
-    await tap('.tile:nth-child(2)', '#s-choose.on');
+    await tap('.tile:nth-child(2)', '#s-choose.on', 'Character 2');
     await sleep(1000);
     await shot('2-choose');
-    await tap('#b-rec', '#s-record.on');
-    await tap('#b-start', '#rec-stage.recording');
+    await tap('#b-rec', '#s-record.on', 'Record your own voice');
+    await tap('#b-start', '#rec-stage.recording', 'Start recording');
     await sleep(3000);
     await shot('3-record');
     console.log('during recording:', (await logText()).replace(/\n/g, ' | '));
     await sleep(3500);
-    await tap('#b-stop');
+    await tap('#b-stop', '#s-preview.on', 'Stop');
     await driver.wait(until.elementLocated(By.css('#s-preview.on')), 30000);
     await sleep(1500);
     await shot('4-preview');
