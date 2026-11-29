@@ -39,8 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (const t of tries) {
       try { await t(); } catch (e) { console.log('  tap error', css, e.name); continue; }
       if (!expect) return;
-      try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css, '| log:', (await logText()).split('
-').slice(1).join(' | ')); }
+      try { await driver.wait(until.elementLocated(By.css(expect)), 8000); return; } catch { console.log('  retrying tap', css, '| log:', (await logText()).split(String.fromCharCode(10)).slice(1).join(' | ')); }
     }
     throw new Error(`tap on ${css} did not lead to ${expect}`);
   };
